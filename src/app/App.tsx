@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { RegisterPage } from './pages/auth/RegisterPage';
 import { DiamondMemberPage } from './pages/user/DiamondMemberPage';
+import { FriendReferralPage } from './pages/user/FriendReferralPage';
 import { LoadingScreen } from './components/LoadingScreen';
 
 /** 投稿データ読み込み完了までローディングを継続するゲート */
@@ -17,13 +18,15 @@ const DataGate = () => {
 /** 認証状態に応じてコンテンツを切り替えるゲート */
 const AuthGate = () => {
   const { status, error, currentUser, isAdmin } = useAuth();
-  const isDiamondUser = !isAdmin && currentUser?.rank === 'DIAMOND';
+  const isMember = !isAdmin && currentUser != null;
+  const isDiamondUser = isMember && currentUser?.rank === 'DIAMOND';
 
-  // ダイヤモンド会員はログイン直後に専用ページを表示し、「✕」で通常の会員画面へ切り替えられる
-  const [showDiamondPage, setShowDiamondPage] = useState(false);
+  // 会員（管理者以外）は起動直後に紹介ページを表示し、「✕」で通常の会員画面へ切り替えられる
+  // ダイヤモンド会員は専用ページ、それ以外はお友だち紹介ページ
+  const [showLaunchPage, setShowLaunchPage] = useState(false);
   useEffect(() => {
-    if (status === 'ready' && isDiamondUser) setShowDiamondPage(true);
-  }, [status, isDiamondUser]);
+    if (status === 'ready' && isMember) setShowLaunchPage(true);
+  }, [status, isMember]);
 
   if (status === 'loading') {
     return <LoadingScreen />;
@@ -45,8 +48,11 @@ const AuthGate = () => {
   }
 
   // status === 'ready'
-  if (isDiamondUser && showDiamondPage) {
-    return <DiamondMemberPage onClose={() => setShowDiamondPage(false)} />;
+  if (isMember && showLaunchPage) {
+    const close = () => setShowLaunchPage(false);
+    return isDiamondUser
+      ? <DiamondMemberPage onClose={close} />
+      : <FriendReferralPage onClose={close} />;
   }
 
   return (

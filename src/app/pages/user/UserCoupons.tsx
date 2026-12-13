@@ -1,12 +1,18 @@
 import { useState, useEffect } from 'react';
 import { useStore } from '../../context/StoreContext';
 import { Link } from 'react-router';
-import { Ticket, Users, Copy, Check } from 'lucide-react';
+import { Ticket, Users, Copy, Check, Send } from 'lucide-react';
+import { useReferralShare } from '../../hooks/useReferralShare';
+import { buildDiamondReferralMessage, buildStandardReferralMessage } from '../../lib/referralMessages';
 
 export const UserCoupons = () => {
   const { coupons, issueFriendLink, refresh, currentUser } = useStore();
   // ダイヤモンド会員からの紹介は、お友達への特典が「初回のお買い物5%OFF（期限なし）」になる
   const isDiamond = currentUser?.rank === 'Diamond';
+  // 「友だちに送る」は送信のたびに新しいリンクを発行する（表示中のリンクは使い回さない）
+  const { sharing, notice, share } = useReferralShare(
+    isDiamond ? buildDiamondReferralMessage : buildStandardReferralMessage,
+  );
   const [activeTab, setActiveTab] = useState<'my' | 'invite'>('my');
   const [inviteUrl, setInviteUrl] = useState('');
   const [inviteLoading, setInviteLoading] = useState(false);
@@ -127,6 +133,26 @@ export const UserCoupons = () => {
                   </div>
                   <p className="text-[9px] text-[#a0a0a0] tracking-widest">リンクをシェア</p>
                 </>
+              )}
+
+              {/* LINE で友だちに直接送る（毎回新しいリンクを発行） */}
+              <button
+                type="button"
+                onClick={share}
+                disabled={sharing}
+                className="mt-6 w-full bg-[#5a5a5a] text-white py-3 flex items-center justify-center gap-2 text-xs font-bold tracking-widest hover:bg-[#4a4a4a] transition disabled:opacity-60"
+              >
+                {sharing ? 'リンクを作成中...' : '友だちに送る'}
+                {!sharing && <Send size={14} strokeWidth={1.5} />}
+              </button>
+
+              {notice && (
+                <div className="mt-3 border border-[#d0d0d0] bg-[#f8f9fa] px-3 py-2 text-center">
+                  <p className="text-[11px] tracking-wider text-[#5a5a5a]">{notice.text}</p>
+                  {notice.url && (
+                    <p className="mt-1 text-[10px] font-mono tracking-wider text-[#7a7a7a] break-all select-all">{notice.url}</p>
+                  )}
+                </div>
               )}
             </div>
           </div>

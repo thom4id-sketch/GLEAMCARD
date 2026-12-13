@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import liff from '@line/liff';
 import { ArrowRight, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../lib/api';
+import { useReferralShare } from '../../hooks/useReferralShare';
+import { buildDiamondReferralMessage, DIAMOND_REFERRAL_DISCOUNT } from '../../lib/referralMessages';
 
-const REFERRAL_DISCOUNT = 5; // ご紹介された方の特典（%OFF）
+const REFERRAL_DISCOUNT = DIAMOND_REFERRAL_DISCOUNT; // ご紹介された方の特典（%OFF）
 /** ページ背景色（ヘッダーのロゴ画像の背景色と揃える。変更時は Tailwind クラス側の bg-[#1c1c1c] も合わせる） */
 const PAGE_BG = '#1c1c1c';
 
@@ -17,8 +18,6 @@ interface Props {
 export const DiamondMemberPage = ({ onClose }: Props) => {
   const { currentUser } = useAuth();
   const [referralCount, setReferralCount] = useState<number | null>(null);
-  const [sharing, setSharing] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; url?: string } | null>(null);
 
   const loadReferrals = useCallback(async () => {
     try {
@@ -49,45 +48,7 @@ export const DiamondMemberPage = ({ onClose }: Props) => {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [loadReferrals]);
 
-  const buildMessage = (url: string) =>
-    `GLEAM 会員のご紹介です。\n` +
-    `こちらのリンクから会員登録いただくと、初回のお買い物が${REFERRAL_DISCOUNT}%OFFになるクーポンをプレゼントいたします。\n\n` +
-    url;
-
-  const handleShare = async () => {
-    if (sharing) return;
-    setSharing(true);
-    setNotice(null);
-    try {
-      // 紹介リンクは1リンク=1名まで。送信のたびに新しいリンクを発行する
-      const { url } = await api.get<{ invitationId: number; url: string }>('/api/me/invite-link');
-      const message = buildMessage(url);
-
-      if (liff.isApiAvailable('shareTargetPicker')) {
-        const result = await liff.shareTargetPicker(
-          [{ type: 'text', text: message }],
-          { isMultiple: false },
-        );
-        if (result) {
-          setNotice({ text: '紹介メッセージを送信しました。' });
-        } else {
-          setNotice({ text: '送信をキャンセルしました。' });
-        }
-      } else {
-        // LINEアプリ外などで友だち選択が使えない場合はリンクを表示してコピーしてもらう
-        try {
-          await navigator.clipboard.writeText(url);
-          setNotice({ text: '紹介リンクをコピーしました。お友だちに送ってください。', url });
-        } catch {
-          setNotice({ text: '下記の紹介リンクをお友だちに送ってください。', url });
-        }
-      }
-    } catch (e) {
-      setNotice({ text: e instanceof Error ? e.message : '紹介リンクの作成に失敗しました。' });
-    } finally {
-      setSharing(false);
-    }
-  };
+  const { sharing, notice, share: handleShare } = useReferralShare(buildDiamondReferralMessage);
 
   return (
     // 黒背景は画面の高さ + 50px まで伸ばす（下端に白地が見えないようにするため）
