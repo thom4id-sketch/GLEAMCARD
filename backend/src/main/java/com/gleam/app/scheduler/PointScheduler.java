@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 @Component
@@ -26,17 +28,35 @@ public class PointScheduler {
     private final MemberRepository memberRepository;
     private final MemberService memberService;
 
-    /** 毎時0分：ポイント付与スケジュール実行 */
+    /**
+     * 毎時0分：ポイント付与スケジュール実行。
+     * 決済取り消しとの競合対策として、付与スケジュール行を条件付き更新で実行確定できたものだけ付与する
+     * （取り消し側が先にキャンセルしていれば 0 件となり付与しない）。
+     * ロック順序は取り消し処理と揃えて「付与スケジュール行（ID 昇順）→ 会員行（ID 昇順）」とする。
+     */
     @Scheduled(cron = "0 0 * * * *")
     @Transactional
     public void executeScheduledGrants() {
-        List<ScheduledPointGrant> pending = grantRepository.findPendingGrants(OffsetDateTime.now());
+        OffsetDateTime now = OffsetDateTime.now();
+        List<ScheduledPointGrant> pending = grantRepository.findPendingGrants(now);
         if (pending.isEmpty()) return;
 
         log.info("Executing {} scheduled point grant(s)", pending.size());
 
+        List<ScheduledPointGrant> claimed = new ArrayList<>();
         for (ScheduledPointGrant grant : pending) {
-            Member member = grant.getMember();
+            if (grantRepository.markExecutedIfPending(grant.getId(), now) > 0) {
+                claimed.add(grant);
+            } else {
+                log.info("Skip scheduled point grant {} (already executed or canceled)", grant.getId());
+            }
+        }
+        claimed.sort(Comparator.comparing((ScheduledPointGrant g) -> g.getMember().getId())
+            .thenComparing(ScheduledPointGrant::getId));
+
+        for (ScheduledPointGrant grant : claimed) {
+            Member member = memberRepository.findByIdForUpdate(grant.getMember().getId())
+                .orElseThrow(() -> new IllegalStateException("会員が見つかりません: " + grant.getMember().getId()));
             member.setPoints(member.getPoints() + grant.getAmount());
             memberRepository.save(member);
 
@@ -50,9 +70,6 @@ public class PointScheduler {
                 .relatedPurchase(grant.getRelatedPurchase())
                 .relatedGrant(grant)
                 .build());
-
-            grant.setExecutedAt(OffsetDateTime.now());
-            grantRepository.save(grant);
         }
     }
 

@@ -14,6 +14,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
 
 /**
  * 決済処理サービス。
@@ -188,8 +194,18 @@ public class PaymentService {
         friendInvitationRepository.save(invitation);
     }
 
+    /**
+     * 決済取り消し。
+     *
+     * 【付与ポイントの取り消しと競合対策】
+     * - 購入行を排他ロックして状態を確認するため、同じ決済の同時取り消しは直列化され二重処理されない。
+     * - 付与スケジュールは条件付き更新で「付与前キャンセル」か「付与後の取り消し」かを確定する。
+     *   PointScheduler も同じ行を条件付き更新で実行確定するため、どちらか一方だけが成立する。
+     * - 実行済みの付与は対象会員（紹介ポイントは招待者）の残高から差し引く。残高不足時は 0 で止める。
+     * - ロック順序は PointScheduler と揃えて「付与スケジュール行 → 会員行（ID 昇順）」とする。
+     */
     public void cancelPayment(Long purchaseId) {
-        Purchase purchase = purchaseRepository.findById(purchaseId)
+        Purchase purchase = purchaseRepository.findByIdForUpdate(purchaseId)
             .orElseThrow(() -> new IllegalArgumentException("決済が見つかりません: " + purchaseId));
 
         if (purchase.getStatus() == Purchase.Status.CANCELED) {
@@ -206,12 +222,19 @@ public class PaymentService {
         }
 
         OffsetDateTime now = OffsetDateTime.now();
-        Member member = purchase.getMember();
 
         // 1. ステータス更新
         purchase.setStatus(Purchase.Status.CANCELED);
         purchase.setCanceledAt(now);
         purchaseRepository.save(purchase);
+
+        // 付与スケジュールの確定（会員行より先にロックする）
+        // 付与前のものはキャンセルし、付与済みのものは差し引き対象として取り出す
+        List<ScheduledPointGrant> grantsToRevoke = claimGrantsForCancel(purchase);
+
+        // 残高を変更する会員を ID 昇順で排他ロックして最新の状態を読む
+        Map<Long, Member> lockedMembers = lockMembers(purchase.getMember().getId(), grantsToRevoke);
+        Member member = lockedMembers.get(purchase.getMember().getId());
 
         // 2. ポイント返却
         if (purchase.getPointsUsed() > 0) {
@@ -243,13 +266,13 @@ public class PaymentService {
             }
         }
 
-        // 4. 未実行のスケジュール付与をキャンセル
-        grantRepository.findByRelatedPurchaseAndIsCanceledFalse(purchase).forEach(grant -> {
-            if (grant.getExecutedAt() == null) {
-                grant.setIsCanceled(true);
-                grantRepository.save(grant);
-            }
-        });
+        // 4. 付与済みポイントの差し引き（返却後の残高から差し引く。紹介ポイントは招待者から）
+        for (ScheduledPointGrant grant : grantsToRevoke) {
+            revokeGrantedPoints(lockedMembers.get(grant.getMember().getId()), grant, purchase);
+        }
+        lockedMembers.values().stream()
+            .filter(m -> !m.getId().equals(member.getId()))
+            .forEach(memberRepository::save);
 
         // 5. キャンセル後の3年間合計を再集計
         int cancelYear = LocalDate.now().getYear();
@@ -261,6 +284,63 @@ public class PaymentService {
         revertRankUp(member, purchase);
 
         memberRepository.save(member);
+    }
+
+    /**
+     * 取り消す購入に紐づく付与スケジュールを ID 昇順で確定する。
+     * - 未実行なら条件付き更新でキャンセル（PointScheduler の実行確定と排他）
+     * - 実行済みなら条件付き更新で取り消し済みにし、差し引き対象として返す
+     * どちらの更新も 0 件なら、既に他の処理で取り消し済みなので何もしない。
+     */
+    private List<ScheduledPointGrant> claimGrantsForCancel(Purchase purchase) {
+        List<ScheduledPointGrant> toRevoke = new ArrayList<>();
+        List<ScheduledPointGrant> grants = grantRepository.findByRelatedPurchaseAndIsCanceledFalse(purchase)
+            .stream()
+            .sorted(Comparator.comparing(ScheduledPointGrant::getId))
+            .toList();
+        for (ScheduledPointGrant grant : grants) {
+            if (grantRepository.cancelIfPending(grant.getId()) > 0) continue;
+            if (grantRepository.markRevokedIfExecuted(grant.getId()) > 0) {
+                toRevoke.add(grant);
+            }
+        }
+        return toRevoke;
+    }
+
+    /** 購入者と差し引き対象の会員を ID 昇順で排他ロックして取得する */
+    private Map<Long, Member> lockMembers(Long purchaserId, List<ScheduledPointGrant> grantsToRevoke) {
+        TreeSet<Long> ids = new TreeSet<>();
+        ids.add(purchaserId);
+        grantsToRevoke.forEach(g -> ids.add(g.getMember().getId()));
+
+        Map<Long, Member> locked = new LinkedHashMap<>();
+        for (Long id : ids) {
+            locked.put(id, memberRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new IllegalStateException("会員が見つかりません: " + id)));
+        }
+        return locked;
+    }
+
+    /**
+     * 付与済みポイントを差し引く。残高が不足する場合は残高の範囲だけ差し引き、0 未満にしない。
+     * 実際に差し引いた額で REVOKE 履歴を残す（差し引けた額が 0 のときは履歴を残さない）。
+     */
+    private void revokeGrantedPoints(Member target, ScheduledPointGrant grant, Purchase purchase) {
+        int balance = Math.max(target.getPoints(), 0);
+        int deducted = Math.min(balance, grant.getAmount());
+        if (deducted <= 0) return;
+
+        target.setPoints(target.getPoints() - deducted);
+        pointHistoryRepository.save(PointHistory.builder()
+            .member(target)
+            .amount(deducted)
+            .transactionType(PointHistory.TransactionType.REVOKE)
+            .description(grant.getGrantReason() == ScheduledPointGrant.GrantReason.FRIEND_REFERRAL
+                ? "紹介先の決済キャンセルのため紹介特典を取り消し"
+                : "決済キャンセルのため付与ポイントを取り消し")
+            .relatedPurchase(purchase)
+            .relatedGrant(grant)
+            .build());
     }
 
     /**
