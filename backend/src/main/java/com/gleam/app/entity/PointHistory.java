@@ -45,5 +45,6 @@ public class PointHistory {
         createdAt = OffsetDateTime.now();
     }
 
-    public enum TransactionType { GRANT, USE, CANCEL, EXPIRE }
+    /** REVOKE: 決済取り消しに伴う付与済みポイントの差し引き（amount は実際に差し引いた額） */
+    public enum TransactionType { GRANT, USE, CANCEL, EXPIRE, REVOKE }
 }

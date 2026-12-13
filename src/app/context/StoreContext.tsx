@@ -50,7 +50,8 @@ export interface Purchase {
 export interface PointHistory {
   id: string;
   amount: number;
-  type: 'grant' | 'use' | 'cancel' | 'expire';
+  // cancel: 決済取り消しによる使用ポイントの返却（加算） / revoke: 決済取り消しによる付与ポイントの取り消し（減算）
+  type: 'grant' | 'use' | 'cancel' | 'expire' | 'revoke';
   date: string;
   description: string;
 }
@@ -129,6 +130,7 @@ function txTypeFrom(t: string): PointHistory['type'] {
   if (t === 'USE') return 'use';
   if (t === 'CANCEL') return 'cancel';
   if (t === 'EXPIRE') return 'expire';
+  if (t === 'REVOKE') return 'revoke';
   return 'grant';
 }
 

@@ -4,7 +4,9 @@ import com.gleam.app.entity.Member;
 import com.gleam.app.entity.Purchase;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -23,6 +25,11 @@ public interface PurchaseRepository extends JpaRepository<Purchase, Long> {
 
     // 名前検索（部分一致）
     Page<Purchase> findByMemberNameContainingOrderByPurchasedAtDesc(String name, Pageable pageable);
+
+    /** 決済取り消し用に購入行を排他ロックして取得する（同一決済の同時取り消しを直列化） */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Purchase p WHERE p.id = :id")
+    Optional<Purchase> findByIdForUpdate(@Param("id") Long id);
 
     // 決済取り消し可否チェック用（最新の完了済み決済を取得）
     Optional<Purchase> findTopByMemberAndStatusOrderByPurchasedAtDesc(Member member, Purchase.Status status);

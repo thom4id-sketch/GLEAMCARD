@@ -149,7 +149,10 @@ export const UserHistory = () => {
                 ))}
 
                 {/* 確定済みのポイント履歴 */}
-                {pointHistory.map(ph => (
+                {pointHistory.map(ph => {
+                  // 付与・取り消しによる返却は加算、使用・失効・付与取り消しは減算
+                  const isCredit = ph.type === 'grant' || ph.type === 'cancel';
+                  return (
                   <div key={ph.id} className="bg-white border-b border-[#d0d0d0] p-5 flex items-center justify-between shadow-sm mb-1">
                     <div className="flex items-center space-x-4">
                       <div className="w-10 h-10 border border-[#c0c0c0] bg-[#f8f9fa] flex items-center justify-center flex-shrink-0">
@@ -162,11 +165,12 @@ export const UserHistory = () => {
                         </p>
                       </div>
                     </div>
-                    <div className={`font-mono text-lg tracking-tighter ${ph.type === 'grant' ? 'text-[#4a4a4a]' : 'text-[#7a7a7a]'}`}>
-                      {ph.type === 'grant' ? '+' : '-'}{ph.amount}
+                    <div className={`font-mono text-lg tracking-tighter ${isCredit ? 'text-[#4a4a4a]' : 'text-[#7a7a7a]'}`}>
+                      {isCredit ? '+' : '-'}{ph.amount}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </>
             )}
           </div>
