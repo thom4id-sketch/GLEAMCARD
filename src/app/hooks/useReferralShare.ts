@@ -19,6 +19,31 @@ const canUseShareTargetPicker = (): boolean => {
 };
 
 /**
+ * ページ（document）のスクロール位置を先頭へ戻す。
+ * iOS の LIFF WebView では、ページがスクロールした状態で shareTargetPicker を開くと
+ * ネイティブの送信先選択画面が上にずれて表示されることがあるため、開く直前に呼ぶ。
+ * 画面内のスクロール領域（overflow-y-auto の要素）は document のスクロール位置に影響しないため、
+ * 利用者の見ている位置が飛ばないよう対象外とする。
+ * スクロール位置を変更した場合は、反映を待つため 1 フレーム待機する。
+ */
+const resetDocumentScroll = async (): Promise<void> => {
+  const scrolled =
+    window.scrollX !== 0 ||
+    window.scrollY !== 0 ||
+    document.documentElement.scrollTop !== 0 ||
+    document.body.scrollTop !== 0;
+  if (!scrolled) return;
+  window.scrollTo(0, 0);
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+  // requestAnimationFrame が呼ばれない状況（非表示中など）でも止まらないよう、タイマーでも解決する
+  await new Promise<void>(resolve => {
+    requestAnimationFrame(() => resolve());
+    setTimeout(resolve, 100);
+  });
+};
+
+/**
  * 友だち紹介の送信処理（共通）
  * - 送信のたびに新しい招待リンクを発行する（1リンク=1名まで）
  * - LINE の友だち選択で送信。使えない環境ではリンクをコピーして画面に表示する
@@ -41,6 +66,8 @@ export const useReferralShare = (buildMessage: (url: string) => string) => {
       const message = buildMessage(url);
 
       if (canUseShareTargetPicker()) {
+        // 送信先選択画面の表示位置がずれないよう、開く直前にページのスクロールを先頭へ戻す
+        await resetDocumentScroll();
         const result = await liff.shareTargetPicker(
           [{ type: 'text', text: message }],
           { isMultiple: false },
