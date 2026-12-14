@@ -52,7 +52,8 @@ export const DiamondMemberPage = ({ onClose }: Props) => {
 
   return (
     // ページ自体は画面の高さに固定してスクロールさせず、内容が収まらない場合は main の内側だけをスクロールする
-    // （ページがスクロールした状態だと、iOS で LINE の送信先選択画面が上にずれて表示されることがあるため）
+    // （以前の shareTargetPicker 方式で、ページがスクロールした状態だと iOS で送信先選択画面が上にずれたことへの対策。
+    //   現在は LINE 共有 URL で送信しているが、ページ全体が動かない方が表示が安定するため維持している）
     // 下端やバウンス時に白地が見えないよう、html / body の背景も黒にしている（上の useEffect）
     // 上端はセーフエリア分の余白を確保し、✕ がステータスバー等に重ならないようにする
     <div className="h-[100dvh] overflow-hidden max-w-md mx-auto bg-[#1c1c1c] text-white font-sans flex flex-col pt-[env(safe-area-inset-top)]">

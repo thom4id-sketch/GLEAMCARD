@@ -5,48 +5,30 @@ import { api } from '../lib/api';
 export interface ReferralShareNotice {
   /** 画面に表示するメッセージ */
   text: string;
-  /** LINE の友だち選択が使えなかった場合に表示する紹介リンク */
+  /** LINE の共有画面を開けなかった場合に表示する紹介リンク */
   url?: string;
 }
 
-/** LINE の友だち選択（shareTargetPicker）が使えるか。LIFF 未初期化（モック認証時など）は例外になるため false 扱い */
-const canUseShareTargetPicker = (): boolean => {
+/** LINE アプリ内（LIFF ブラウザ）で開かれているか。LIFF 未初期化（モック認証時など）は例外になるため false 扱い */
+const isInLineClient = (): boolean => {
   try {
-    return liff.isApiAvailable('shareTargetPicker');
+    return liff.isInClient();
   } catch {
     return false;
   }
 };
 
-/**
- * ページ（document）のスクロール位置を先頭へ戻す。
- * iOS の LIFF WebView では、ページがスクロールした状態で shareTargetPicker を開くと
- * ネイティブの送信先選択画面が上にずれて表示されることがあるため、開く直前に呼ぶ。
- * 画面内のスクロール領域（overflow-y-auto の要素）は document のスクロール位置に影響しないため、
- * 利用者の見ている位置が飛ばないよう対象外とする。
- * スクロール位置を変更した場合は、反映を待つため 1 フレーム待機する。
- */
-const resetDocumentScroll = async (): Promise<void> => {
-  const scrolled =
-    window.scrollX !== 0 ||
-    window.scrollY !== 0 ||
-    document.documentElement.scrollTop !== 0 ||
-    document.body.scrollTop !== 0;
-  if (!scrolled) return;
-  window.scrollTo(0, 0);
-  document.documentElement.scrollTop = 0;
-  document.body.scrollTop = 0;
-  // requestAnimationFrame が呼ばれない状況（非表示中など）でも止まらないよう、タイマーでも解決する
-  await new Promise<void>(resolve => {
-    requestAnimationFrame(() => resolve());
-    setTimeout(resolve, 100);
-  });
-};
+/** LINE の共有画面（送信先選択）を開く URL スキーム。text はパーセントエンコードが必要 */
+const buildLineShareUrl = (message: string): string =>
+  `https://line.me/R/share?text=${encodeURIComponent(message)}`;
 
 /**
  * 友だち紹介の送信処理（共通）
  * - 送信のたびに新しい招待リンクを発行する（1リンク=1名まで）
- * - LINE の友だち選択で送信。使えない環境ではリンクをコピーして画面に表示する
+ * - LINE アプリ内では LINE の共有画面（https://line.me/R/share）を開き、利用者が送信先を選んで送る。
+ *   （shareTargetPicker は iOS 実機で送信先選択画面が上にずれ、✕ が押せないことがあったため使わない）
+ *   共有画面での送信完了・キャンセルはアプリ側では検知できない
+ * - LINE アプリ外・モック認証時・共有画面を開けなかった場合は、リンクをコピーして画面に表示する
  * @param buildMessage 招待リンクを受け取り、送信するメッセージ本文を返す関数
  */
 export const useReferralShare = (buildMessage: (url: string) => string) => {
@@ -65,20 +47,22 @@ export const useReferralShare = (buildMessage: (url: string) => string) => {
       const { url } = await api.get<{ invitationId: number; url: string }>('/api/me/invite-link');
       const message = buildMessage(url);
 
-      if (canUseShareTargetPicker()) {
-        // 送信先選択画面の表示位置がずれないよう、開く直前にページのスクロールを先頭へ戻す
-        await resetDocumentScroll();
-        const result = await liff.shareTargetPicker(
-          [{ type: 'text', text: message }],
-          { isMultiple: false },
-        );
-        if (result) {
-          setNotice({ text: '紹介メッセージを送信しました。' });
-        } else {
-          setNotice({ text: '送信をキャンセルしました。' });
+      let opened = false;
+      if (isInLineClient()) {
+        try {
+          // LIFF のページを残したまま LINE 内で URL スキームを開く（location.href で遷移させるとミニアプリの画面が失われ得るため）
+          liff.openWindow({ url: buildLineShareUrl(message), external: false });
+          opened = true;
+        } catch {
+          opened = false;
         }
+      }
+
+      if (opened) {
+        // 共有画面での送信・キャンセルは検知できないため、「送信しました」とは表示しない
+        setNotice({ text: 'LINEの送信先選択画面を開きました。送り先を選んで送信してください。' });
       } else {
-        // LINEアプリ外などで友だち選択が使えない場合はリンクを表示してコピーしてもらう
+        // LINEアプリ外などで共有画面を開けない場合はリンクを表示してコピーしてもらう
         try {
           await navigator.clipboard.writeText(url);
           setNotice({ text: '紹介リンクをコピーしました。お友だちに送ってください。', url });
