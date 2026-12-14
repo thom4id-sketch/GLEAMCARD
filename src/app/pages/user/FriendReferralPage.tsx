@@ -66,7 +66,8 @@ export const FriendReferralPage = ({ onClose }: Props) => {
 
   return (
     // ページ自体は画面の高さに固定してスクロールさせず、内容が収まらない場合は main の内側だけをスクロールする
-    // （ページがスクロールした状態だと、iOS で LINE の送信先選択画面が上にずれて表示されることがあるため）
+    // （以前の shareTargetPicker 方式で、ページがスクロールした状態だと iOS で送信先選択画面が上にずれたことへの対策。
+    //   現在は LINE 共有 URL で送信しているが、ページ全体が動かない方が表示が安定するため維持している）
     // 上端はセーフエリア分の余白を確保し、✕ がステータスバー等に重ならないようにする
     <div className="h-[100dvh] overflow-hidden max-w-md mx-auto bg-white text-[#4a4a4a] font-sans flex flex-col pt-[env(safe-area-inset-top)]">
       {/* ✕ */}
